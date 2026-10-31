@@ -165,7 +165,7 @@ def test_adapters_lists_fleet_and_catalog_providers(client):
     # no catalog source
     fleet = {a["key"] for a in rows if not a.get("source")}
     assert fleet == {"fake", "hetzner", "leaseweb", "ovh", "gcore", "gcore_hosting",
-                     "netlen", "tube", "lightnode"}
+                     "netlen", "tube", "lightnode", "upcloud"}
     assert row_by_key["ovh"]["capabilities"], "ovh is a full fleet adapter"
     assert row_by_key["gcore"]["capabilities"], "gcore is a full fleet adapter"
     assert "ip_change" in row_by_key["gcore_hosting"]["capabilities"]

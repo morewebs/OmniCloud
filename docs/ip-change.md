@@ -74,11 +74,12 @@ echo "still filtered after 5 changes" >&2; exit 1
 | Gcore Cloud | reserved public IP | the **minutes** each IP existed | Billed per minute from creation to deletion, attached or not. Cheap to churn. A reserved IP that fails to attach is deleted at once. |
 | Hetzner Cloud | Floating IP | a month's rent per new IP | Billed monthly (API spec). Configure the IP on the server's OS. |
 | Gcore Hosting (BILLmanager) | additional IP | daily-billed servers: the **days** each IP was held (`per: "day"`, from the expense log); others: a **new IP purchase** each time | No "change IP" feature exists. On a monthly server, refunds for released IPs come only through a support request. Some plans cap extra IPs (KVM-SSD-1: 2), so use `release_first`. An extra IP can come from another /24 with its own gateway. |
+| UpCloud | floating IP | the **hours** each IP existed | Billed hourly at the zone's `ipv4_address` price. Attached to the running server's public interface. At most five public IPs per server, so a server near the limit needs `release_first`. Configure the IP on the server's OS. |
 | OVHcloud VPS | additional (failover) IP | a month's rent per new IP | Ordered as an **unpaid** order (`202` + `pay_url`), never auto-paid. Delivered after payment. |
 | LeaseWeb, Tube-hosting, LightNode | — | — | No API to add or release IPs. IPs are listed only. |
 | Netlen | — | — | The API can add an IP but not release one, so changes would only pile up IPs. Not offered. |
 
-A newly attached IP may need OS-side configuration before it answers: a hot-plugged interface on Gcore Cloud, the floating IP added to the interface on Hetzner, or on Gcore Hosting the address plus a source route via its own `gateway`. Bring the address up before you test it - from your script, or from the server itself polling `GET /api/ips/{primary}` with an `ip_read` token.
+A newly attached IP may need OS-side configuration before it answers: a hot-plugged interface on Gcore Cloud, the floating IP added to the interface on Hetzner or UpCloud, or on Gcore Hosting the address plus a source route via its own `gateway`. Bring the address up before you test it - from your script, or from the server itself polling `GET /api/ips/{primary}` with an `ip_read` token.
 
 ## IP roles (0.6.0)
 

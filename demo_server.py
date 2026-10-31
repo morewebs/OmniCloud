@@ -210,6 +210,14 @@ ADAPTERS = [
           "help": None}]},
     {"key": "lightnode", "display_name": "LightNode",
      "capabilities": ["power_off", "power_on", "reboot", "shutdown"]},
+    {"key": "upcloud", "display_name": "UpCloud", "orders": True, "order_ssh_key": True,
+     "capabilities": ["delete", "ip_add", "ip_change", "ip_release", "power_off",
+                      "power_on", "reboot", "relabel", "rename", "shutdown"],
+     "credential_fields": [
+         {"name": "username", "label": "API username", "secret": False, "default": None,
+          "help": None},
+         {"name": "password", "label": "Password", "secret": True, "default": None,
+          "help": None}]},
 ]
 for _ad in ADAPTERS:
     if not _ad.get("source"):

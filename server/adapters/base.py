@@ -238,6 +238,9 @@ class ProviderAdapter(ABC):
     display_name: str = "abstract"
     capabilities: frozenset[Capability] = frozenset()
     credential_fields: tuple[CredentialField, ...] = (TOKEN_FIELD,)
+    # provision() needs options["ssh_key"]: the provider keeps no SSH keys
+    # the panel could attach, and the panel never handles root passwords
+    order_ssh_key: bool = False
 
     def __init__(self, account_id: int, account_name: str, token: str, http=None):
         # `http` injection is the test seam (MockTransport); production leaves it None.
@@ -297,7 +300,8 @@ class ProviderAdapter(ABC):
     # returning the new server's provider_id once the provider's own view
     # lists it, or raising PaymentRequired when the provider holds it behind
     # an unpaid order. The order POST is sent exactly once (never retried).
-    # options: {"hostname", "image"} from the order dialog.
+    # options: {"hostname", "image"} from the order dialog, plus "ssh_key"
+    # where order_ssh_key is set.
 
     async def order_status(self, order_ref: str) -> str | None:
         """Where a provider order left awaiting_payment stands now:

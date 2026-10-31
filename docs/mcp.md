@@ -185,7 +185,7 @@ entering credentials in the web UI keeps them out of the conversation.
 | `sync_catalog` | admin | | Refresh every provider's plans now |
 | `list_orders` | viewer | | Orders with status and estimate |
 | `get_order` | viewer | `order_id` | One order with its status history |
-| `create_order` | admin | `adapter`, `plan_name`, `location`, `options?` | Draft an order. `options`: `hostname`, `extra_ips`, `image`, `account_id` (an account with purchases on makes it `real`) |
+| `create_order` | admin | `adapter`, `plan_name`, `location`, `options?` | Draft an order. `options`: `hostname`, `extra_ips`, `image`, `ssh_key` (required for a real order on a provider with `order_ssh_key`, e.g. UpCloud), `account_id` (an account with purchases on makes it `real`) |
 | `confirm_order` | admin | `order_id` | draft → confirmed |
 | `cancel_order` | admin | `order_id` | Cancel a draft or confirmed order |
 | `execute_order` | admin | `order_id` | confirmed → executing. A `real` order buys at the provider and may end `awaiting_payment` |

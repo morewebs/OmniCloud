@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- **UpCloud** fleet adapter (API 1.3, HTTP Basic with an account or
+  subaccount that has "Allow API connections" on from the panel's IP):
+  - Servers with state, zone, plan, labels and every public IP. Power
+    on/off, shutdown and reboot are each confirmed by the state UpCloud
+    reports afterwards. Rename (title), relabel, and delete with storage
+    (the server is stopped first; backups kept).
+  - Each server's outbound traffic this month against its plan's share of
+    the account-wide fair transfer limit. Zero-cost egress, so no overage
+    price is shown.
+  - Monthly price = the account's hourly price x 672 h, in the account's
+    currency. The credit balance is read from `credits` in cents; 0 reads
+    "not exposed" (no billing permission).
+  - **IP change API**: floating IPv4s, billed hourly, attached to the
+    running server. The server's own addresses are never released.
+  - Live plan catalog and real orders. An order clones a template onto the
+    plan's disk with an SSH public key that the order dialog asks for
+    (UpCloud keeps no account-level keys); it never uses root passwords.
+  - A refused address or login says what to fix in the Hub.
+- **Several accounts of one provider**: the live catalog and the order
+  dialog's image list try each enabled account of a credentialed provider
+  (Hetzner, LeaseWeb, UpCloud) until one answers, so one blocked account no
+  longer hides the provider.
+- Sub-cent prices (an hourly IP) render with four decimals instead of 0.00.
+
 ## 0.5.0 (2026-10-07)
 
 - **`ip_read` token scope**: reaches only `GET /api/ips/{ip}` (and

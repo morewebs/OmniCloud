@@ -375,6 +375,89 @@ renew at their expiry date while the balance covers them
   `billorder`/payment instead of charging the balance (handled as
   awaiting_payment if it does).
 
+## UpCloud (verified 2026-10-31)
+
+Sources: the API 1.3 docs (developers.upcloud.com/1.3: 3-accounts, 4-pricing,
+7-plans, 8-servers, 10-ip-addresses, 24-api-tokens); UpCloud's own SDKs -
+upcloud-go-api (`upcloud/*.go`, and the sessions it recorded against the
+live API in `upcloud/service/fixtures/*.yaml`), upcloud-cli
+(`internal/commands/account/show.go`) and the OpenAPI-generated
+upcloud-php-api (`fern/sdk/src/Types/*.php`); upcloud.com/docs (network
+transfer, changelog 2024-05-07-zero-cost-egress).
+
+- **Auth**: HTTP Basic with an account or subaccount. Basic works only while
+  the account's `allow_api` is `yes` ("Whether the account is allowed to use
+  the API with HTTP Basic"), and only from `ip_filters` when set. A refused
+  address answers 403 `{"error": {"error_code": "UNAUTHORIZED_ADDRESS",
+  "error_message": "your account is not allowed to access the API from
+  this IP address"}}` (observed 2026-10-31 on a real account). Bearer API
+  tokens (`ucat_...`, `POST /1.3/account/tokens`, max 8760 h) exist; the
+  panel uses Basic.
+- **Lists are wrapped twice**: `{"servers": {"server": [...]}}`,
+  `{"ip_addresses": {"ip_address": [...]}}`, `{"plans": {"plan": [...]}}`.
+- **Servers** (`GET /server`): `uuid, title` (display title), `hostname,
+  state, zone, plan, core_number, memory_amount` (MiB, strings), `license`
+  (hourly OS licence in credits, per core), `labels{label[{key, value}]}`,
+  `created` (UNIX seconds), `plan_ipv4_bytes` / `plan_ipv6_bytes`: "Public
+  IPv4/IPv6 outbound traffic used during the current billing month, in
+  bytes" (ServerInGetServerList.php). Filter `?uuid=`. States: `started |
+  stopped | maintenance | error`.
+- **Actions** answer with the server as it was; the state the provider
+  reports afterwards is the confirmation:
+  - `POST /server/{uuid}/start {"server": {}}`, `/stop {"stop_server":
+    {"stop_type": "soft" | "hard"}}` (soft = ACPI only unless a timeout is
+    given), `/restart {"restart_server": {"stop_type", "timeout",
+    "timeout_action": "destroy" | "ignore"}}`. The recorded restart reads
+    `started` in its own 200 response, then `maintenance`, then `started`
+    (createrestartserver.yaml).
+  - `PUT /server/{uuid} {"server": {"title" | "labels"}}` -> 202.
+  - `DELETE /server/{uuid}?storages=1` -> 204, only when `stopped`;
+    backups default to `keep`; IP addresses are released.
+- **IPs**: `GET /ip_address` -> `access` (public | utility | private),
+  `address, family` (IPv4 | IPv6), `floating, part_of_plan, server, mac,
+  zone`. A floating IPv4 is created attached by the MAC of the server's
+  public interface: `POST /ip_address {"ip_address": {"family": "IPv4",
+  "floating": "yes", "mac"}}` -> 201, recorded on a **started** server
+  (attachmodifyreleasefloatingipaddress.yaml); `DELETE /ip_address/{addr}`
+  -> 204. The doc's "if a MAC address is specified, the server ... must be
+  in stopped state" does not hold for floating IPs in that session. "There
+  is a maximum of five public IP addresses per server." A floating IP is not
+  served by DHCP: configure it on the OS.
+- **Prices** (`GET /price`): `prices.currency` (the account's currency) and
+  `prices.zone[{name, "server_plan_<plan>": {amount, price},
+  "ipv4_address": {...}}]`. **Price is in cents per hour**: 1xCPU-1GB 0.744
+  x 672 h = 499.97 c, the advertised EUR 5/month (getpricezones.yaml);
+  "UpCloud resources are billed by the hour". The panel shows hourly x 672 h
+  as the monthly price. VAT is not stated (`vat_inclusive` null). There is
+  no floating-IP price key: the zone's `ipv4_address` price is the extra-IP
+  cost.
+- **Zones** (`GET /zone`): `{"zones": {"zone": [{"id": "de-fra1",
+  "description": "Frankfurt #1", "public": "yes"}]}}` (getzones.yaml); the
+  region column reads `<id> / <description>`.
+- **Plans** (`GET /plan`): `name, core_number, memory_amount` (MiB),
+  `storage_size` (GB), `storage_tier, public_traffic_out` (GiB: 1024 for
+  1xCPU-1GB). "All plans are available in all zones but pricing may
+  differ."
+- **Traffic**: zero-cost egress replaced the Network Transfer Pool on
+  2024-05-07. Public egress is included in every plan, the Fair Transfer
+  Limit "is global and shared between all locations" and "calculated based
+  on your cloud resource usage", ingress is uncapped, and past the limit
+  "we may throttle the bandwidth ... down to 100 Mbit/s" - nothing is
+  charged. So each server's meter is its outbound bytes this month against
+  its plan's share of a pooled limit, with no overage price.
+- **Credits** (`GET /account`): `credits`, **in cents** ("Credits are
+  returned in cents", upcloud-cli). upctl prints a ~0 value as "Denied": a
+  user without billing permission sees 0, so 0 reads as not exposed. The
+  billing summary's `total_amount` unit is undocumented - not used.
+- **Templates** (`GET /storage/template`): `uuid, title, access, type,
+  template_type` (cloud-init | native), `state`. **Create**: `POST /server`
+  -> 202 in `maintenance`, then `started`. Body: `zone, plan, title,
+  hostname, storage_devices{storage_device[{action: clone, storage,
+  title, size, tier}]}, networking{interfaces{interface[{type, ip_addresses
+  {ip_address[{family}]}}]}}, login_user{username, ssh_keys{ssh_key[]}}`;
+  "Cloud-init templates require ssh_keys", and `metadata: "yes"` lets
+  cloud-init read them. The API has no account-level SSH key store.
+
 ## Extra IPs per provider (the IP-change API, docs/ip-change.md)
 
 - **Gcore Cloud**: reserved fixed IPs, `type: external`
@@ -407,6 +490,11 @@ renew at their expiry date while the balance covers them
 - **LeaseWeb Public Cloud**: `ips[]` on the instance (`mainIp`,
   `nullRouted`, `networkType`) - **no API to add or release an IP** (only
   list, reverse lookup and null-route). Listed only.
+- **UpCloud**: floating IPv4, created attached to the server's public
+  interface (`POST /ip_address`, floating yes + MAC) and released with
+  `DELETE /ip_address/{addr}`; billed hourly at the zone's `ipv4_address`
+  price. Only floating addresses are swappable; the server's own
+  addresses are never released. See its fleet section.
 - **Tube-hosting, LightNode**: no add/release IP endpoint in their APIs.
   **Netlen**: `POST /servers/{id}/ips` adds (charges the balance) but no
   release endpoint exists - IP change not offered.
@@ -480,6 +568,8 @@ renew at their expiry date while the balance covers them
   verified - not used). Prepaid PAYG wallet, charged per minute in ~4
   EUR/USD steps (docs.gcore.com/cloud/billing).
 - **Hetzner Cloud**: **no billing endpoints at all** in cloud.spec.json.
+- **UpCloud**: `GET /account` `credits` in cents (balance); no invoice,
+  month-to-date or renewal figure the panel can vouch for.
 - **Gcore Hosting**: see its fleet section (`func=payment`,
   `func=subaccount`, `vds.expiredate`).
 
@@ -493,6 +583,15 @@ renew at their expiry date while the balance covers them
 - LeaseWeb rate-limit values and 429 behavior.
 - Whether Hetzner's RateLimit-* headers appear on every response or only
   near the limit.
+- UpCloud: whether a month is capped at 672 billed hours (third-party
+  sites say so; upcloud.com refused our fetch). The 672 h factor is used
+  because it reproduces the advertised monthly prices, not as a cap claim.
+- UpCloud: the plan catalog is one per provider, read from whichever
+  enabled account answers first, so its prices are in that account's
+  currency. An order on an account billed in another currency is charged
+  in that account's own currency, not the estimate's.
+- UpCloud: `GET /server` takes optional `limit`/`offset` with no documented
+  default; the adapter reads the unpaged list, as UpCloud's SDKs do.
 
 ## Changelog of adapter fixes this research triggered
 

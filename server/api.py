@@ -748,19 +748,10 @@ async def catalog_images(adapter: str, user: auth.User = Depends(auth.require_us
     """Orderable OS images for the order dialog (live adapters only)."""
     if adapter not in catalog.LIVE:
         return []
-    with db.connect() as conn:
-        row = conn.execute("SELECT a.id FROM accounts a WHERE a.adapter=? AND a.enabled=1 "
-                           "LIMIT 1", (adapter,)).fetchone()
-    if not row:
-        return []
-    account = accounts.get_account(row["id"])
-    inst = accounts.build_adapter(account)
-    import contextlib as _cl
     try:
-        return await inst.list_images()
-    finally:
-        with _cl.suppress(Exception):
-            await inst.close()
+        return await catalog.from_any_account(adapter, lambda a: a.list_images())
+    except LookupError:
+        return []
 
 
 @router.get("/catalog/providers")

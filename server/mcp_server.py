@@ -479,8 +479,9 @@ async def create_order(
         location: str,
         options: Annotated[dict[str, Any], Field(description=(
             "Optional: hostname (str), extra_ips (int), image (list_os_images), "
-            "account_id (int) - an account with purchases enabled makes the "
-            "order real"))] = {},
+            "ssh_key (str, OpenSSH public key - required for a real order where "
+            "list_adapters shows order_ssh_key), account_id (int) - an account "
+            "with purchases enabled makes the order real"))] = {},
 ) -> dict:
     """Admin. Draft an order for a catalog plan. Nothing is ordered until
     confirm_order then execute_order; the draft's mode says whether

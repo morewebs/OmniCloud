@@ -39,8 +39,12 @@ export function OrderDialog({ plan, onClose, onDone }: {
   const [accountId, setAccountId] = useState<number | ''>('');
   const effAccount = accountId === '' ? (mine.length === 1 ? mine[0].id : '') : accountId;
   const acct = mine.find(a => a.id === effAccount);
-  const canOrder = !!adapters.data?.find(a => a.key === plan.adapter)?.orders;
+  const info = adapters.data?.find(a => a.key === plan.adapter);
+  const canOrder = !!info?.orders;
   const real = !!acct?.purchases_enabled && canOrder;
+  const needsKey = !!info?.order_ssh_key;
+  const [sshKey, setSshKey] = useState('');
+  const keyMissing = real && needsKey && !sshKey.trim();
 
   const images = useQuery<{ id: string; name: string; os: string; version: string | null }[]>({
     queryKey: ['catalog-images', plan.adapter],
@@ -67,6 +71,7 @@ export function OrderDialog({ plan, onClose, onDone }: {
         adapter: plan.adapter, plan_name: plan.name, location: plan.location,
         options: { hostname: hostname || undefined, extra_ips: extraIps,
                   image: image || undefined,
+                  ssh_key: needsKey && sshKey.trim() ? sshKey.trim() : undefined,
                   account_id: effAccount === '' ? undefined : effAccount },
       });
       onDone(real ? `Draft REAL order created for ${plan.name} - confirm and execute it under Orders`
@@ -159,6 +164,15 @@ export function OrderDialog({ plan, onClose, onDone }: {
               </Stack>
             )
           )}
+          {needsKey && (
+            <TextField label="SSH public key" value={sshKey} size="small" multiline minRows={2}
+                       onChange={e => setSshKey(e.target.value)}
+                       slotProps={{ htmlInput: { spellCheck: false, className: 'num' } }}
+                       helperText={`${info?.display_name ?? plan.adapter} keeps no SSH keys the panel could attach, and `
+                         + 'the panel never handles root passwords - paste the key the server '
+                         + 'should accept'}
+                       placeholder="ssh-ed25519 AAAA... you@host" />
+          )}
           {plan.extra_ip && plan.extra_ip.limit !== 0 && (
             <TextField select label="Extra IPs" value={String(extraIps)} size="small"
                        onChange={e => setExtraIps(Number(e.target.value))}
@@ -189,7 +203,7 @@ export function OrderDialog({ plan, onClose, onDone }: {
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button variant="contained" disabled={busy || hostnameBad} onClick={submit}>
+        <Button variant="contained" disabled={busy || hostnameBad || keyMissing} onClick={submit}>
           {busy ? 'Placing order…' : real ? 'Create draft real order' : 'Create draft order'}
         </Button>
       </DialogActions>

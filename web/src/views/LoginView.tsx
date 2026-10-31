@@ -48,7 +48,7 @@ export function LoginView({ needsSetup }: { needsSetup: boolean }) {
           </Typography>
           <Typography variant="body1" sx={{ color: 'text.secondary', maxWidth: 460 }}>
             One fleet list across Hetzner, LeaseWeb, OVHcloud, Gcore, Tube-hosting,
-            Netlen, and LightNode — with each provider's traffic rules and billing
+            Netlen, LightNode, and UpCloud — with each provider's traffic rules and billing
             written the way the provider actually bills.
           </Typography>
         </Stack>

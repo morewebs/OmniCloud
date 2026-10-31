@@ -10,18 +10,19 @@ ordered by what needs attention first — is anything down, what will this
 month cost — with technical depth one click down and a JSON API for
 scripts and tools.
 
-**Server management (8 providers):** Hetzner Cloud, LeaseWeb, OVHcloud
+**Server management (9 providers):** Hetzner Cloud, LeaseWeb, OVHcloud
 (VPS + Public Cloud), Gcore Cloud (basic VMs), Gcore Hosting (BILLmanager
-panel), Netlen, Tube-hosting, LightNode.
+panel), Netlen, Tube-hosting, LightNode, UpCloud. Any number of accounts per
+provider, side by side.
 **IP change API:** your own script swaps a server's extra IP for a fresh one
-in one call (Gcore Cloud, Gcore Hosting, Hetzner, OVH) - see
+in one call (Gcore Cloud, Gcore Hosting, Hetzner, OVH, UpCloud) - see
 [docs/ip-change.md](docs/ip-change.md).
 **Billing:** per-account balance, invoices with due dates, unpaid orders and
 renewals, as each provider's API reports them.
-**Plan marketplace (7 providers):** Hetzner, LeaseWeb, OVHcloud, Gcore,
-Tube-hosting (live pricing from public APIs) + Netlen, LightNode (curated
-public list prices, stamped with source and last-verified date). Real
-orders (Hetzner, LeaseWeb, OVH) are opt-in per account.
+**Plan marketplace (8 providers):** Hetzner, LeaseWeb, OVHcloud, Gcore,
+Tube-hosting, UpCloud (live pricing from their APIs) + Netlen, LightNode
+(curated public list prices, stamped with source and last-verified date).
+Real orders (Hetzner, LeaseWeb, OVH, UpCloud) are opt-in per account.
 
 ## Quick start
 
@@ -49,7 +50,7 @@ uv run python demo_server.py          # http://localhost:8080, no login
 First visit shows a one-time setup screen that creates the first admin
 account. Add provider accounts under Credentials - each provider's form
 asks for what its API needs (an API token; a username + password for
-panels without tokens: Gcore Hosting, Tube-hosting). Credentials are stored
+panels without tokens: Gcore Hosting, Tube-hosting, UpCloud). Credentials are stored
 Fernet-encrypted with `OMNICLOUD_MASTER_KEY`; only the last 4 characters of
 the token or login name are ever displayed, never a password.
 
@@ -68,8 +69,10 @@ the token or login name are ever displayed, never a password.
   (OVH order catalog, Gcore public API, Tube-hosting's pricing asset),
   otherwise curated with a visible source badge. Compare plans across
   providers and order: an order bound to an account with purchases on is
-  **real** (Hetzner, LeaseWeb; OVH as an unpaid order you pay at OVH's
-  link), otherwise a clearly labeled prototype that creates nothing.
+  **real** (Hetzner, LeaseWeb, UpCloud; OVH as an unpaid order you pay at
+  OVH's link), otherwise a clearly labeled prototype that creates nothing.
+  A provider whose catalog needs credentials (Hetzner, LeaseWeb, UpCloud)
+  reads it from whichever of its enabled accounts answers.
 - **Data honesty:** a value the provider API does not expose reads
   *not exposed*; a momentarily missing value reads *-*. Neither is ever zero.
   A `202 Accepted` from a provider is never success - actions complete only
@@ -78,7 +81,8 @@ the token or login name are ever displayed, never a password.
   own timestamp and one broken account never blocks the others. Updates
   stream to the UI over SSE.
 - **Traffic semantics** are adapter-owned: Hetzner, LeaseWeb and OVH
-  Public Cloud count outgoing traffic only; OVH VPS is unmetered. The panel
+  Public Cloud count outgoing traffic only; OVH VPS is unmetered; UpCloud
+  pools each plan's outbound allowance account-wide and never bills past it. The panel
   displays each provider's counting rule in plain language and never
   guesses a billing model.
 - **Audit:** every mutation records who, when, what, and the before/after

@@ -3,20 +3,25 @@
 Verified against the API 1.3 docs (developers.upcloud.com/1.3), UpCloud's
 own SDKs (upcloud-go-api, upcloud-cli, the OpenAPI-generated
 upcloud-php-api) and the sessions upcloud-go-api recorded against the live
-API (upcloud/service/fixtures/*.yaml) - see docs/provider-truth.md:
-- Auth: HTTP Basic with an UpCloud (sub)account whose "Allow API
-  connections" permission is on (account `allow_api`), from an allowed
-  address (`ip_filters`); otherwise 403 UNAUTHORIZED_ADDRESS. Errors are
-  {"error": {"error_code", "error_message"}}.
+API (upcloud/service/fixtures/*.yaml), and read-only against a live account
+on 2026-10-31 - see docs/provider-truth.md:
+- Auth: HTTP Basic with an UpCloud (sub)account whose "Allow Basic Auth API
+  access" is on (account `allow_api`), from an allowed address
+  (`ip_filters`); otherwise 403 UNAUTHORIZED_ADDRESS. Both are set in the
+  Hub (Account -> Permissions). Errors are {"error": {"error_code",
+  "error_message"}}. The Hub's own sign-in needs an hCaptcha, so it is not
+  a route for the panel.
 - Lists are wrapped twice: {"servers": {"server": [...]}}. Server rows carry
-  title (display name), hostname, state, zone, plan, labels, created (UNIX
-  seconds) and plan_ipv4_bytes / plan_ipv6_bytes: "Public IPv4/IPv6
-  outbound traffic used during the current billing month, in bytes".
+  title (display name), hostname, state, zone, plan, labels and created
+  (UNIX seconds). Their plan_ipv4_bytes / plan_ipv6_bytes are NOT usage:
+  live, the two add up to the plan's allowance whatever the server sent.
 - States: started | stopped | maintenance | error.
 - Traffic: zero-cost egress (2024-05-07) - public egress is included and
-  never charged; each plan's public_traffic_out (GiB) adds to one
-  account-wide Fair Transfer Limit shared by all servers and locations;
-  past it UpCloud may throttle to 100 Mbit/s. Ingress is free.
+  never charged; past the account-wide Fair Transfer Limit UpCloud may
+  throttle to 100 Mbit/s. Ingress is free. What each server sent is
+  GET /account/resource_network_usage (daily, service server_public); the
+  pool is GET /account/current_network_usage, whose quota accrues hourly
+  while resources exist (projected_monthly_quota_bytes).
 - Prices (GET /price): per zone, "server_plan_<plan>" and "ipv4_address"
   in CENTS per hour, in the account's currency (prices.currency); VAT is
   not stated. A plan's hourly price x 672 h is its advertised monthly
@@ -148,9 +153,9 @@ class UpcloudAdapter(ProviderAdapter):
         except AdapterError as e:
             if e.status_code == 403 and "UNAUTHORIZED_ADDRESS" in str(e):
                 raise AdapterError(
-                    f"UpCloud refuses API access for account {self.account_name} from this "
-                    "panel's address - in the Hub, turn on \"Allow API connections\" for its "
-                    "user and allow the panel server's IP", status_code=403) from e
+                    f"UpCloud refuses API access for account {self.account_name} - in the "
+                    "Hub (Account -> Permissions) turn on \"Allow Basic Auth API access\" and "
+                    "add the panel server's IP to its addresses", status_code=403) from e
             if e.status_code == 401:
                 raise AdapterError(f"UpCloud rejected the login of account {self.account_name} "
                                    "(401) - check the username and password",
@@ -163,15 +168,37 @@ class UpcloudAdapter(ProviderAdapter):
         rows = _items(await self._get_json("/server"), "servers", "server")
         ips = _items(await self._get_json("/ip_address"), "ip_addresses", "ip_address")
         cat = await self._catalog()
-        return [self._server(row, ips, cat) for row in rows]
+        sent, pool = await self._usage()
+        return [self._server(row, ips, cat, sent, pool, alone=len(rows) == 1) for row in rows]
 
     async def get_server(self, provider_id: str) -> Server:
-        rows = _items(await self._get_json("/server", {"uuid": provider_id}), "servers", "server")
-        row = next((r for r in rows if r.get("uuid") == provider_id), None)
-        if row is None:
+        # the fleet read, so one server never reads differently from the list
+        # (its allowance depends on how many servers share the account's pool)
+        server = next((s for s in await self.list_servers() if s.provider_id == provider_id), None)
+        if server is None:
             raise AdapterError(f"no such server: {provider_id}", status_code=404)
-        ips = _items(await self._get_json("/ip_address"), "ip_addresses", "ip_address")
-        return self._server(row, ips, await self._catalog())
+        return server
+
+    async def _usage(self) -> tuple[dict[str, int] | None, dict | None]:
+        """(public bytes each server sent this calendar month, the account's
+        fair transfer pool), as UpCloud measured them. Unreadable -> None:
+        momentarily missing, never zero."""
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        month = now.replace(day=1, hour=0, minute=0, second=0)
+        try:
+            stats = _items(await self._get_json("/account/resource_network_usage", {
+                "from": month.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "to": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "accumulate": "day", "service": "server_public"}), "stats", "stat")
+            pool = ((await self._get_json("/account/current_network_usage")).get("stats")
+                    or {}).get("current_network_usage")
+        except AdapterError:
+            return None, None
+        sent: dict[str, int] = {}
+        for st in stats:
+            if st.get("service") == "server_public" and st.get("sent_bytes") is not None:
+                sent[st["resource_id"]] = sent.get(st["resource_id"], 0) + int(st["sent_bytes"])
+        return sent, pool or None
 
     async def _details(self, uuid: str) -> dict:
         return (await self._get_json(f"/server/{uuid}")).get("server") or {}
@@ -406,9 +433,9 @@ class UpcloudAdapter(ProviderAdapter):
                 ))
         return out
 
-    def _server(self, row: dict, ips: list[dict], cat: dict) -> Server:
+    def _server(self, row: dict, ips: list[dict], cat: dict, sent: dict[str, int] | None,
+                pool: dict | None, alone: bool) -> Server:
         uuid, zone, plan_name = row["uuid"], row.get("zone") or "", row.get("plan") or ""
-        plan = cat["plans"].get(plan_name) or {}
         mine = [i for i in ips if i.get("server") == uuid and i.get("access") == "public"]
         # every non-floating address is the server's own (never swapped), the
         # plan's IPv4 first; floating IPs are the swappable extras
@@ -420,18 +447,22 @@ class UpcloudAdapter(ProviderAdapter):
                      for i in mine]
         ipv4 = next((a.address for a in addresses if a.primary and a.version == 4), None)
 
-        used = None
-        if row.get("plan_ipv4_bytes") is not None or row.get("plan_ipv6_bytes") is not None:
-            used = int(row.get("plan_ipv4_bytes") or 0) + int(row.get("plan_ipv6_bytes") or 0)
-        included = _gib(plan.get("public_traffic_out"))
+        # plan_ipv4_bytes/plan_ipv6_bytes are not usage: live they add up to
+        # the plan's allowance. The measurement is the network-usage stats.
+        # The fair transfer limit is one pool per account: it is this
+        # server's allowance only when the server is the account's only one.
+        used = sent.get(uuid, 0) if sent is not None else None
+        included = pool.get("projected_monthly_quota_bytes") if pool and alone else None
         allowance = Allowance(
             included_bytes=included,
             used_bytes=used,
             counting=TrafficCounting.OUTGOING_ONLY,
-            window="public outbound, this billing month; the plan's share of the "
-                   "account-wide fair transfer limit - never billed, UpCloud may "
-                   "throttle to 100 Mbit/s past it",
-        ) if used is not None or included is not None else None
+            window="public outbound this calendar month (UTC), as UpCloud measured it; "
+                   + ("against the account's fair transfer limit (UpCloud's projection "
+                      "for this month)" if included is not None
+                      else "the fair transfer limit is account-wide (account transfer)")
+                   + " - never billed, UpCloud may throttle to 100 Mbit/s past it",
+        ) if used is not None else None
 
         monthly = None
         hourly = _zone_price(cat, zone, f"server_plan_{plan_name}")
@@ -448,6 +479,12 @@ class UpcloudAdapter(ProviderAdapter):
         facets = [Facet(label="zone", value=zone)] if zone else []
         if row.get("hostname"):
             facets.append(Facet(label="hostname", value=row["hostname"]))
+        if pool and pool.get("total_sent_bytes") is not None:
+            facets.append(Facet(label="account transfer", value=(
+                f"{pool['total_sent_bytes'] / 1e9:.2f} GB sent, "
+                f"{(pool.get('accumulated_quota_bytes') or 0) / 1e9:.2f} GB quota so far "
+                f"({(pool.get('projected_monthly_quota_bytes') or 0) / 1e9:.2f} GB "
+                "projected this month)")))
         created = row.get("created")
         return Server(
             provider_id=uuid,

@@ -82,7 +82,8 @@ the token or login name are ever displayed, never a password.
   stream to the UI over SSE.
 - **Traffic semantics** are adapter-owned: Hetzner, LeaseWeb and OVH
   Public Cloud count outgoing traffic only; OVH VPS is unmetered; UpCloud
-  pools each plan's outbound allowance account-wide and never bills past it. The panel
+  measures each server's outbound bytes against one account-wide fair
+  transfer limit and never bills past it (it may throttle). The panel
   displays each provider's counting rule in plain language and never
   guesses a billing model.
 - **Audit:** every mutation records who, when, what, and the before/after

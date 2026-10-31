@@ -388,20 +388,41 @@ transfer, changelog 2024-05-07-zero-cost-egress).
 - **Auth**: HTTP Basic with an account or subaccount. Basic works only while
   the account's `allow_api` is `yes` ("Whether the account is allowed to use
   the API with HTTP Basic"), and only from `ip_filters` when set. A refused
-  address answers 403 `{"error": {"error_code": "UNAUTHORIZED_ADDRESS",
+  call answers 403 `{"error": {"error_code": "UNAUTHORIZED_ADDRESS",
   "error_message": "your account is not allowed to access the API from
-  this IP address"}}` (observed 2026-10-31 on a real account). Bearer API
-  tokens (`ucat_...`, `POST /1.3/account/tokens`, max 8760 h) exist; the
-  panel uses Basic.
+  this IP address"}}` - observed 2026-10-31 on a real account whose
+  `allow_api` was simply off, so the message does not prove an address
+  problem. Both are set in the Hub: Account -> Permissions -> "Allow Basic
+  Auth API access" + "A specific address" list (the save is `PUT
+  gate.upcloud.com/v1/account/details/{user}` with `allow_api` and
+  `ip_filters.ip_filter[]`). Bearer API tokens (`ucat_...`, `POST
+  /1.3/account/tokens`, max 8760 h) exist; the panel uses Basic.
+- **The Hub is no route for the panel**: its web app signs in with `POST
+  https://gate.upcloud.com/v2/session {username, password, captcha_token}`
+  and its form always runs an hCaptcha first; without one the gateway
+  answers 422 `captcha-missing` (observed 2026-10-31).
 - **Lists are wrapped twice**: `{"servers": {"server": [...]}}`,
   `{"ip_addresses": {"ip_address": [...]}}`, `{"plans": {"plan": [...]}}`.
 - **Servers** (`GET /server`): `uuid, title` (display title), `hostname,
   state, zone, plan, core_number, memory_amount` (MiB, strings), `license`
   (hourly OS licence in credits, per core), `labels{label[{key, value}]}`,
-  `created` (UNIX seconds), `plan_ipv4_bytes` / `plan_ipv6_bytes`: "Public
-  IPv4/IPv6 outbound traffic used during the current billing month, in
-  bytes" (ServerInGetServerList.php). Filter `?uuid=`. States: `started |
-  stopped | maintenance | error`.
+  `created` (UNIX seconds). States: `started | stopped | maintenance |
+  error`. **`plan_ipv4_bytes` / `plan_ipv6_bytes` are not usage**, although
+  ServerInGetServerList.php describes them as "Public IPv4/IPv6 outbound
+  traffic used during the current billing month": live on 2026-10-31 a
+  STARTER-1xCPU-1GB server read 549,754,968,445 + 845,443 = exactly 512 GiB
+  (its plan's allowance) while it had sent 651 GB. Not used.
+- **Traffic measurements** (live 2026-10-31): `GET
+  /account/resource_network_usage?from&to&accumulate=day&service=server_public`
+  -> `{"stats": {"stat": [{resource_id, service, zone, start_time,
+  sent_bytes}]}}`, one row per server per day (JSON windows up to 31 days);
+  the adapter sums the calendar month (UTC). `GET
+  /account/current_network_usage` -> `{"stats": {"current_network_usage":
+  {accumulated_quota_bytes, hourly_quota_increase_bytes,
+  projected_monthly_quota_bytes, total_sent_bytes, updated}}}`. The quota
+  accrues by the hour while resources exist (818,089,008 bytes/h for one
+  STARTER-1xCPU-1GB server, about its 512 GiB a month pro rata), so a
+  server created mid-month brings only part of its plan's allowance.
 - **Actions** answer with the server as it was; the state the provider
   reports afterwards is the confirmation:
   - `POST /server/{uuid}/start {"server": {}}`, `/stop {"stop_server":
@@ -428,7 +449,8 @@ transfer, changelog 2024-05-07-zero-cost-egress).
   "ipv4_address": {...}}]`. **Price is in cents per hour**: 1xCPU-1GB 0.744
   x 672 h = 499.97 c, the advertised EUR 5/month (getpricezones.yaml);
   "UpCloud resources are billed by the hour". The panel shows hourly x 672 h
-  as the monthly price. VAT is not stated (`vat_inclusive` null). There is
+  as the monthly price. Live 2026-10-31 (a USD account): STARTER-1xCPU-1GB
+  0.5208 c/h -> $3.50, the price the Hub shows. VAT is not stated (`vat_inclusive` null). There is
   no floating-IP price key: the zone's `ipv4_address` price is the extra-IP
   cost.
 - **Zones** (`GET /zone`): `{"zones": {"zone": [{"id": "de-fra1",
@@ -443,8 +465,10 @@ transfer, changelog 2024-05-07-zero-cost-egress).
   Limit "is global and shared between all locations" and "calculated based
   on your cloud resource usage", ingress is uncapped, and past the limit
   "we may throttle the bandwidth ... down to 100 Mbit/s" - nothing is
-  charged. So each server's meter is its outbound bytes this month against
-  its plan's share of a pooled limit, with no overage price.
+  charged. So each server's meter is what it sent this month, with no
+  overage price; the pool (projected_monthly_quota_bytes) is its allowance
+  only when it is the account's only server, and every server shows the
+  pool as an "account transfer" facet.
 - **Credits** (`GET /account`): `credits`, **in cents** ("Credits are
   returned in cents", upcloud-cli). upctl prints a ~0 value as "Denied": a
   user without billing permission sees 0, so 0 reads as not exposed. The

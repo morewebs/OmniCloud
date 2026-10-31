@@ -332,10 +332,10 @@ function AddAccountDialog({ adapters, onClose, onDone }: {
           )}
           {effAdapter === 'upcloud' && (
             <Alert severity="info" icon={false}>
-              An UpCloud login with API access: in the UpCloud Hub, turn on
-              "Allow API connections" for the user and allow this panel
-              server's IP address - UpCloud refuses every API call from any
-              other address. A subaccount limited to the servers this panel
+              An UpCloud login with API access: in the UpCloud Hub, Account →
+              Permissions, turn on "Allow Basic Auth API access" and add this
+              panel server's IP address - UpCloud refuses API calls until
+              both are set. A subaccount limited to the servers this panel
               manages is safest. Add one account per UpCloud login; each
               syncs on its own.
             </Alert>

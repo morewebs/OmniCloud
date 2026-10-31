@@ -28,12 +28,17 @@ def fast(monkeypatch):
 
 
 def upcloud_mock(*, state="started", plan="1xCPU-1GB", credits=2550.5, acpi_ignored=False,
-                 ip_add_status=201, price_status=200, currency="EUR"):
+                 ip_add_status=201, price_status=200, currency="EUR", usage_status=200,
+                 second_server=False):
     srv = {"uuid": UUID, "title": "srv-ams1-01", "hostname": "srv-ams1-01.example.test",
            "state": state, "zone": "nl-ams1", "plan": plan, "core_number": "1",
            "memory_amount": "1024", "license": 0, "created": 1793000000,
            "labels": {"label": [{"key": "env", "value": "prod"}]},
-           "tags": {"tag": []}, "plan_ipv4_bytes": "3221225472", "plan_ipv6_bytes": "1073741824"}
+           "tags": {"tag": []},
+           # observed live 2026-10-31: these two add up to the plan's allowance
+           # (1024 GiB here), whatever the server sent - never usage
+           "plan_ipv4_bytes": str(1024 * GIB - 845443), "plan_ipv6_bytes": "845443"}
+    other = dict(srv, uuid="00aa0000-0000-4000-8000-0000000000a9", title="srv-ams1-09")
     ips = [
         {"access": "utility", "address": "10.5.0.20", "family": "IPv4", "floating": "no",
          "server": UUID, "mac": "mm:mm:mm:mm:mm:01", "zone": "nl-ams1"},
@@ -52,6 +57,7 @@ def upcloud_mock(*, state="started", plan="1xCPU-1GB", credits=2550.5, acpi_igno
     pending: list[str] = []
     deleted: list[dict] = []
     created_states: list[str] = []
+    usage_params: list[dict] = []
 
     def details():
         mine = [i for i in ips if i.get("server") == UUID]
@@ -76,7 +82,9 @@ def upcloud_mock(*, state="started", plan="1xCPU-1GB", credits=2550.5, acpi_igno
         body = json.loads(req.content) if req.content else None
         calls.append((m, p, body))
         if p == "/server" and m == "GET":
-            rows = [srv] if req.url.params.get("uuid") in (None, srv["uuid"]) else []
+            rows = [srv] + ([other] if second_server else [])
+            if req.url.params.get("uuid"):
+                rows = [r for r in rows if r["uuid"] == req.url.params["uuid"]]
             return httpx.Response(200, json={"servers": {"server": copy.deepcopy(rows)}})
         if p == f"/server/{UUID}" and m == "GET":
             if srv["uuid"] == "gone":
@@ -149,6 +157,26 @@ def upcloud_mock(*, state="started", plan="1xCPU-1GB", credits=2550.5, acpi_igno
                 {"uuid": "01000000-0000-4000-8000-0000000000b3", "title": "half-copied",
                  "access": "private", "type": "template", "state": "maintenance", "size": 10},
             ]}})
+        if p == "/account/resource_network_usage":
+            if usage_status != 200:
+                return httpx.Response(usage_status, json={"error": {"error_code": "X",
+                                                                    "error_message": "down"}})
+            usage_params.append(dict(req.url.params))
+            day = lambda rid, n, d: {"resource_id": rid, "sent_bytes": n, "zone": "nl-ams1",  # noqa: E731
+                                     "service": "server_public", "start_time": d}
+            return httpx.Response(200, json={"stats": {"stat": [
+                day(UUID, 2 * GIB, "2026-10-30T00:00:00Z"),
+                day(UUID, 1 * GIB, "2026-10-31T00:00:00Z"),
+                day("00aa0000-0000-4000-8000-0000000000a9", 5 * GIB, "2026-10-31T00:00:00Z"),
+            ]}})
+        if p == "/account/current_network_usage":
+            if usage_status != 200:
+                return httpx.Response(usage_status, json={"error": {"error_code": "X",
+                                                                    "error_message": "down"}})
+            return httpx.Response(200, json={"stats": {"current_network_usage": {
+                "accumulated_quota_bytes": 26996937264, "hourly_quota_increase_bytes": 818089008,
+                "projected_monthly_quota_bytes": 33541649328,
+                "total_sent_bytes": 641165749824, "updated": "2026-10-31T15:00:00Z"}}})
         if p == "/account":
             return httpx.Response(200, json={"account": {"credits": credits,
                                                          "username": "omni-api-a7f3"}})
@@ -177,6 +205,7 @@ def upcloud_mock(*, state="started", plan="1xCPU-1GB", credits=2550.5, acpi_igno
                                                    "error_message": f"no double for {m} {p}"}})
 
     handler.deleted = deleted
+    handler.usage_params = usage_params
     return httpx.MockTransport(handler), calls, srv, ips
 
 
@@ -197,11 +226,14 @@ async def test_fleet_maps_state_ips_traffic_and_price():
         ("2001:db8::40", 6, True, "public"),
         ("203.0.113.41", 4, False, "floating"),
     ]
-    # public outbound this billing month (IPv4 + IPv6) against the plan's 1024 GiB
+    # what UpCloud measured leaving this server this month (2 + 1 GiB), against
+    # the account's fair transfer limit - the account's only server owns it
     a = s.allowance
-    assert a.used_bytes == 4 * GIB and a.included_bytes == 1024 * GIB
+    assert a.used_bytes == 3 * GIB and a.included_bytes == 33541649328
     assert a.counting is TrafficCounting.OUTGOING_ONLY
     assert a.overage_price is None and a.projected_overage_cost is None  # never billed
+    month = t.handler.usage_params[0]
+    assert month["from"].endswith("-01T00:00:00Z") and month["service"] == "server_public"
     # 0.744 cents/hour x 672 h = EUR 5.00, UpCloud's advertised monthly price
     assert s.monthly_price.amount == Decimal("5.00") and s.monthly_price.currency == "EUR"
 
@@ -425,7 +457,7 @@ async def test_an_address_the_account_does_not_allow_gets_an_actionable_error():
         await adapter(httpx.MockTransport(handler)).list_servers()
     assert e.value.status_code == 403
     # names the panel's account, never the login (only its last 4 are ever shown)
-    assert "Allow API connections" in str(e.value) and "upcloud-a" in str(e.value)
+    assert "Allow Basic Auth API access" in str(e.value) and "upcloud-a" in str(e.value)
     assert "omni-api-a7f3" not in str(e.value)
 
 
@@ -531,3 +563,21 @@ def test_order_images_come_from_any_working_account(client, monkeypatch):
     _two_accounts(monkeypatch)
     imgs = client.get("/api/catalog/images?adapter=upcloud").json()
     assert TEMPLATE in [i["id"] for i in imgs]
+
+
+async def test_a_shared_fair_transfer_limit_is_no_single_servers_allowance():
+    """two servers draw on one account-wide limit: each shows what it sent,
+    the pool is stated once as a facet, never split by guesswork"""
+    t, _, _, _ = upcloud_mock(second_server=True)
+    a, b = await adapter(t).list_servers()
+    assert (a.allowance.used_bytes, b.allowance.used_bytes) == (3 * GIB, 5 * GIB)
+    assert a.allowance.included_bytes is None and b.allowance.included_bytes is None
+    pool = {f.label: f.value for f in a.facets}["account transfer"]
+    assert "641.17 GB sent" in pool and "33.54 GB" in pool
+
+
+async def test_a_usage_outage_leaves_traffic_missing_not_zero():
+    t, _, _, _ = upcloud_mock(usage_status=503)
+    [s] = await adapter(t).list_servers()
+    assert s.ipv4 == "203.0.113.40"
+    assert s.allowance is None or s.allowance.used_bytes is None

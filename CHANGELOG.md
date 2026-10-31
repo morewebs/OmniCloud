@@ -3,14 +3,18 @@
 ## Unreleased
 
 - **UpCloud** fleet adapter (API 1.3, HTTP Basic with an account or
-  subaccount that has "Allow API connections" on from the panel's IP):
+  subaccount that has "Allow Basic Auth API access" on for the panel's IP,
+  Hub -> Account -> Permissions):
   - Servers with state, zone, plan, labels and every public IP. Power
     on/off, shutdown and reboot are each confirmed by the state UpCloud
     reports afterwards. Rename (title), relabel, and delete with storage
     (the server is stopped first; backups kept).
-  - Each server's outbound traffic this month against its plan's share of
-    the account-wide fair transfer limit. Zero-cost egress, so no overage
-    price is shown.
+  - Each server's public outbound bytes this calendar month, as UpCloud's
+    network-usage stats measured them (the server list's plan_ipv4_bytes
+    fields are not usage - live they add up to the plan's allowance). The
+    account-wide fair transfer limit is the allowance of an account's only
+    server, and an "account transfer" facet on every server. Zero-cost
+    egress, so no overage price is shown.
   - Monthly price = the account's hourly price x 672 h, in the account's
     currency. The credit balance is read from `credits` in cents; 0 reads
     "not exposed" (no billing permission).

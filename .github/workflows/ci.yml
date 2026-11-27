@@ -14,6 +14,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
+      # the Pages renderer is deliberately not a panel dependency; the
+      # site-build tests need it in the same venv
+      - run: uv pip install -r site/requirements.txt
       # the suite is network-guarded: a counting poison fails the run on
       # any outbound HTTP, so this needs no extra network restriction
       - run: uv run pytest -q

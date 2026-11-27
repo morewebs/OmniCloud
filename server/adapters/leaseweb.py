@@ -220,7 +220,10 @@ class LeasewebAdapter(ProviderAdapter):
         is not cached (a blip = one missed price, not a day of them)."""
         if not region or not itype:
             return None
-        if time.monotonic() - _instance_types_ts.get(region, 0) > TYPES_TTL:
+        # never-fetched must mean stale: monotonic() counts from boot, so a
+        # default of 0 read as "fresh" on any host up for less than the TTL
+        fetched = _instance_types_ts.get(region)
+        if fetched is None or time.monotonic() - fetched > TYPES_TTL:
             try:
                 data = await self.h.get_json("/instanceTypes", params={"region": region})
             except AdapterError:

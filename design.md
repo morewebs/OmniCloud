@@ -12,7 +12,7 @@
 > **What OmniCloud is:** an open-source, multi-provider cloud control panel that aggregates
 > server fleets, traffic allowances, and billing exposure across cloud providers. Fleet
 > adapters: **Hetzner**, **Leaseweb**, **OVH**, **Gcore Cloud**, **Gcore Hosting**,
-> **Netlen**, **Lightnode**, **Tube-hosting**.
+> **Netlen**, **Lightnode**, **Tube-hosting**, **UpCloud**.
 >
 > **Open-source constraint:** this document, all UI copy, screenshots, fixtures, and
 > documentation must contain **no real company names, credentials, IP addresses, or
@@ -110,7 +110,7 @@ never below 0.875rem; only labels and metadata go smaller.
 
 ## 4. The Provider-Agnostic UI Contract
 
-Every adapter (Hetzner, Leaseweb, OVH, Gcore, Netlen, Lightnode, Tube-hosting) maps its
+Every adapter (Hetzner, Leaseweb, OVH, Gcore, Netlen, Lightnode, Tube-hosting, UpCloud) maps its
 API onto a **canonical entity model** — Server, IpAddress, Region, Image, Allowance,
 Billing, Invoice — and
 the UI renders only canonical entities. The canonical model is defined once, in code, by

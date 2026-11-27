@@ -21,6 +21,7 @@ from .adapters.hetzner import HetznerAdapter
 from .adapters.leaseweb import LeasewebAdapter
 from .adapters.ovh import OvhCatalogAdapter
 from .adapters.tube import TubeCatalogAdapter
+from .adapters.upcloud import UpcloudAdapter
 
 log = logging.getLogger("omnicloud.catalog")
 
@@ -35,6 +36,7 @@ LIVE: dict[str, type[ProviderAdapter]] = {
     OvhCatalogAdapter.key: OvhCatalogAdapter,      # tokenless order catalog
     GcoreCatalogAdapter.key: GcoreCatalogAdapter,  # public API + pricing BFF
     TubeCatalogAdapter.key: TubeCatalogAdapter,    # pricing-page data asset
+    UpcloudAdapter.key: UpcloudAdapter,            # account's own price list
 }
 SEEDED: dict[str, str] = {
     # key -> display name; reasons in docs/provider-truth.md
@@ -133,9 +135,9 @@ def read() -> list[dict]:
 
 # -- sync -----------------------------------------------------------------------
 
-# Adapters whose catalog needs a fleet-account credential (Hetzner/LeaseWeb
-# APIs are authenticated); the others (OVH/Gcore/Tube) are tokenless.
-_CREDENTIALED = {"hetzner", "leaseweb"}
+# Adapters whose catalog needs a fleet-account credential (Hetzner/LeaseWeb/
+# UpCloud APIs are authenticated); the others (OVH/Gcore/Tube) are tokenless.
+_CREDENTIALED = {"hetzner", "leaseweb", "upcloud"}
 
 
 async def sync_all_once() -> None:
@@ -143,23 +145,18 @@ async def sync_all_once() -> None:
     for key, cls in LIVE.items():
         try:
             if key in _CREDENTIALED:
-                with db.connect() as conn:
-                    row = conn.execute(
-                        "SELECT a.id FROM accounts a WHERE a.adapter=? AND a.enabled=1 "
-                        "LIMIT 1", (key,)).fetchone()
-                if not row:
-                    _record_error(key, "no enabled account; live catalog needs credentials")
+                try:
+                    plans = await from_any_account(key, lambda a: a.list_plans())
+                except LookupError as e:
+                    _record_error(key, str(e))
                     continue
-                from . import accounts as accounts_mod
-                account = accounts_mod.get_account(row["id"])
-                adapter = accounts_mod.build_adapter(account)
             else:
                 adapter = cls()  # tokenless catalog provider
-            try:
-                plans = await adapter.list_plans()
-            finally:
-                with contextlib.suppress(Exception):
-                    await adapter.close()
+                try:
+                    plans = await adapter.list_plans()
+                finally:
+                    with contextlib.suppress(Exception):
+                        await adapter.close()
             store(key, plans, "live", None)
             _publish(key)
         except Exception as e:  # noqa: BLE001 - one provider must not kill the pass
@@ -172,6 +169,32 @@ async def sync_all_once() -> None:
             _publish(key)
         except Exception as e:  # noqa: BLE001
             _record_error(key, f"{type(e).__name__}: {e}"[:500])
+
+
+async def from_any_account(key: str, call):
+    """call(adapter) on each enabled account of provider `key` in turn and
+    return the first answer: one account whose API access is blocked must
+    not hide the provider while another of its accounts works. LookupError
+    when there is no enabled account; otherwise the last failure."""
+    from . import accounts as accounts_mod
+    with db.connect() as conn:
+        ids = [r["id"] for r in conn.execute(
+            "SELECT id FROM accounts WHERE adapter=? AND enabled=1 ORDER BY id", (key,))]
+    if not ids:
+        raise LookupError("no enabled account; live catalog needs credentials")
+    last: Exception | None = None
+    for account_id in ids:
+        adapter = None
+        try:  # building counts too: a credential that won't load is skipped
+            adapter = accounts_mod.build_adapter(accounts_mod.get_account(account_id))
+            return await call(adapter)
+        except Exception as e:  # noqa: BLE001 - the next account may answer
+            last = e
+        finally:
+            if adapter is not None:
+                with contextlib.suppress(Exception):
+                    await adapter.close()
+    raise last
 
 
 def _record_error(adapter: str, msg: str) -> None:

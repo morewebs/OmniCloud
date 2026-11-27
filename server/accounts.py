@@ -13,6 +13,7 @@ from .adapters.lightnode import LightNodeAdapter
 from .adapters.netlen import NetlenAdapter
 from .adapters.ovh import OvhAdapter
 from .adapters.tube import TubeAdapter
+from .adapters.upcloud import UpcloudAdapter
 
 # Registry: adapters that ship. Roadmap adapters slot in here only.
 ADAPTERS: dict[str, type[ProviderAdapter]] = {
@@ -24,6 +25,7 @@ ADAPTERS: dict[str, type[ProviderAdapter]] = {
     NetlenAdapter.key: NetlenAdapter,
     TubeAdapter.key: TubeAdapter,
     LightNodeAdapter.key: LightNodeAdapter,
+    UpcloudAdapter.key: UpcloudAdapter,
 }
 
 
@@ -36,6 +38,8 @@ def adapter_info() -> list[dict]:
             "credential_fields": [f.model_dump() for f in cls.credential_fields],
             # real server orders: provision() exists for this provider
             "orders": hasattr(cls, "provision"),
+            # the order dialog asks for an SSH public key (no account-level key store)
+            "order_ssh_key": getattr(cls, "order_ssh_key", False),
         }
         for cls in ADAPTERS.values()
     ]

@@ -116,6 +116,9 @@ export interface AdapterInfo {
   credential_fields?: CredentialField[];
   /** fleet adapters: real server orders are wired (provision) */
   orders?: boolean;
+  /** fleet adapters: an order must carry an SSH public key (the provider
+   *  keeps none the panel could attach) */
+  order_ssh_key?: boolean;
   /** catalog providers only: 'live' | 'seeded' */
   source?: 'live' | 'seeded';
 }

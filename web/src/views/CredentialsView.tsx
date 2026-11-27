@@ -330,6 +330,16 @@ function AddAccountDialog({ adapters, onClose, onDone }: {
               list); LightNode issues it after review.
             </Alert>
           )}
+          {effAdapter === 'upcloud' && (
+            <Alert severity="info" icon={false}>
+              An UpCloud login with API access: in the UpCloud Hub, Account →
+              Permissions, turn on "Allow Basic Auth API access" and add this
+              panel server's IP address - UpCloud refuses API calls until
+              both are set. A subaccount limited to the servers this panel
+              manages is safest. Add one account per UpCloud login; each
+              syncs on its own.
+            </Alert>
+          )}
           {effAdapter === 'gcore_hosting' && (
             <Alert severity="info" icon={false}>
               Your hosting.gcore.com panel login. The hosting panel

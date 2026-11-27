@@ -45,8 +45,9 @@ def test_env(monkeypatch):
     monkeypatch.setattr(sync, "_sync_loop", _no_sync_loop)
     # hetzner's module-level price cache would leak one test's catalog into
     # the next (order-dependent results) - every test starts cold
-    from server.adapters import hetzner
+    from server.adapters import hetzner, upcloud
     monkeypatch.setattr(hetzner, "_catalog", None)
+    monkeypatch.setattr(upcloud, "_catalogs", {})
     # same for the IP-cost cache: account ids restart in every test's DB
     from server import ips
     monkeypatch.setattr(ips, "_cost_cache", {})

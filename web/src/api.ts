@@ -114,8 +114,11 @@ export function fmtBytes(n: number | null | undefined): string {
 // currency-aware: a USD price renders as $, never a hardcoded € prefix.
 export function fmtMoney(m: { amount: string; currency: string } | null | undefined): string {
   if (!m) return '';
-  return new Intl.NumberFormat('en', { style: 'currency', currency: m.currency })
-    .format(Number(m.amount));
+  const n = Number(m.amount);
+  // an hourly IP price can be a fraction of a cent: never round it to 0.00
+  const tiny = n !== 0 && Math.abs(n) < 0.01;
+  return new Intl.NumberFormat('en', { style: 'currency', currency: m.currency,
+    ...(tiny ? { maximumFractionDigits: 4 } : {}) }).format(n);
 }
 
 export function fmtCurrency(amount: number, currency: string): string {
